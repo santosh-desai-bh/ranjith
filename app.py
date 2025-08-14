@@ -757,6 +757,15 @@ def main():
     with tab2:
         st.markdown(f"### 📊 Performance Overview - {period_context}")
         
+        # Filter data by period for analysis (same logic as in create_percentile_map)
+        if selected_period:
+            if time_period == 'week':
+                analysis_df = df[df['week'].astype(str) == selected_period]
+            else:
+                analysis_df = df[df['month'].astype(str) == selected_period]
+        else:
+            analysis_df = df
+        
         # Summary metrics
         col1, col2, col3, col4 = st.columns(4)
         
@@ -775,10 +784,79 @@ def main():
             avg_p90 = pincode_percentiles['p90'].mean()
             st.metric("Average P90", f"{avg_p90:.1f}h")
         
-        # Performance insights
-        st.markdown("### 💡 Key Performance Insights")
+        # Hub and Customer Analysis
+        if 'hub' in analysis_df.columns and analysis_df['hub'].notna().any():
+            st.markdown("### 🏢 Hub Performance Analysis")
+            
+            # Create hub-wise summary
+            hub_summary = analysis_df.groupby('hub').agg({
+                'time_elapsed_hrs': ['count', lambda x: np.percentile(x, 50), lambda x: np.percentile(x, 70), lambda x: np.percentile(x, 90)],
+                'customer': lambda x: ', '.join(x.value_counts().head(3).index.tolist()),
+                'pin_code': lambda x: f"{x.nunique()} pincodes"
+            }).round(1)
+            
+            hub_summary.columns = ['Order Count', 'P50 (hrs)', 'P70 (hrs)', 'P90 (hrs)', 'Top Customers', 'Coverage']
+            hub_summary = hub_summary.sort_values('Order Count', ascending=False).reset_index()
+            
+            # Rename hub column and clean hub names
+            hub_summary['Hub'] = hub_summary['hub'].str.replace(' [ BH Micro warehouse ]', '').str.replace('[', '').str.replace(']', '')
+            hub_summary = hub_summary.drop('hub', axis=1)
+            
+            # Reorder columns
+            hub_summary = hub_summary[['Hub', 'P50 (hrs)', 'P70 (hrs)', 'P90 (hrs)', 'Order Count', 'Coverage', 'Top Customers']]
+            
+            st.dataframe(hub_summary, use_container_width=True)
+            
+            # Hub performance metrics
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                best_hub = hub_summary.loc[hub_summary['P90 (hrs)'].idxmin()]
+                st.success(f"🏆 **Best Hub P90:** {best_hub['Hub']} - {best_hub['P90 (hrs)']}h")
+            with col2:
+                worst_hub = hub_summary.loc[hub_summary['P90 (hrs)'].idxmax()]
+                st.error(f"🚨 **Worst Hub P90:** {worst_hub['Hub']} - {worst_hub['P90 (hrs)']}h")
+            with col3:
+                total_hubs = len(hub_summary)
+                st.info(f"📍 **Total Hubs:** {total_hubs}")
         
-        # Find actual best and worst performers by SLA, not by volume
+        if 'customer' in analysis_df.columns and analysis_df['customer'].notna().any():
+            st.markdown("### 👥 Customer Performance Analysis")
+            
+            # Create customer-wise summary
+            customer_summary = analysis_df.groupby('customer').agg({
+                'time_elapsed_hrs': ['count', lambda x: np.percentile(x, 50), lambda x: np.percentile(x, 70), lambda x: np.percentile(x, 90)],
+                'hub': lambda x: ', '.join(x.value_counts().head(2).index.tolist()),
+                'pin_code': lambda x: f"{x.nunique()} pincodes"
+            }).round(1)
+            
+            customer_summary.columns = ['Order Count', 'P50 (hrs)', 'P70 (hrs)', 'P90 (hrs)', 'Main Hubs', 'Coverage']
+            customer_summary = customer_summary.sort_values('Order Count', ascending=False).reset_index()
+            
+            # Clean hub names in Main Hubs column
+            customer_summary['Main Hubs'] = customer_summary['Main Hubs'].str.replace(' [ BH Micro warehouse ]', '').str.replace('[', '').str.replace(']', '')
+            
+            # Reorder columns
+            customer_summary = customer_summary[['customer', 'P50 (hrs)', 'P70 (hrs)', 'P90 (hrs)', 'Order Count', 'Coverage', 'Main Hubs']]
+            customer_summary.columns = ['Customer', 'P50 (hrs)', 'P70 (hrs)', 'P90 (hrs)', 'Order Count', 'Coverage', 'Main Hubs']
+            
+            st.dataframe(customer_summary, use_container_width=True)
+            
+            # Customer performance metrics  
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                best_customer = customer_summary.loc[customer_summary['P90 (hrs)'].idxmin()]
+                st.success(f"🏆 **Best Customer P90:** {best_customer['Customer']} - {best_customer['P90 (hrs)']}h")
+            with col2:
+                worst_customer = customer_summary.loc[customer_summary['P90 (hrs)'].idxmax()]
+                st.error(f"🚨 **Worst Customer P90:** {worst_customer['Customer']} - {worst_customer['P90 (hrs)']}h")
+            with col3:
+                total_customers = len(customer_summary)
+                st.info(f"👥 **Total Customers:** {total_customers}")
+        
+        # Pincode Data table
+        st.markdown("### 📋 Pincode Performance Data")
+        
+        # Prepare pincode display data
         display_data = pincode_percentiles.copy()
         
         # Format for display - only include columns that exist
@@ -800,45 +878,6 @@ def main():
             col_names.append('Serving Hubs')
         
         display_data.columns = col_names
-        sla_col = f'{selected_percentile.upper()} (hrs)'
-        
-        # Sort by SLA performance to get true best and worst
-        worst_pincode = display_data.nlargest(1, sla_col).iloc[0]  # Highest SLA time = worst performance
-        best_pincode = display_data.nsmallest(1, sla_col).iloc[0]  # Lowest SLA time = best performance
-        
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            st.error(f"🚨 **Worst {selected_percentile.upper()}:** Pincode {worst_pincode['Pincode']} - {worst_pincode[sla_col]}h")
-        
-        with col2:
-            st.success(f"🏆 **Best {selected_percentile.upper()}:** Pincode {best_pincode['Pincode']} - {best_pincode[sla_col]}h")
-        
-        # Performance distribution analysis
-        st.markdown("### 📊 Performance Distribution Analysis")
-        
-        # Calculate performance categories
-        excellent_areas = display_data[display_data[sla_col] <= 12]
-        good_areas = display_data[(display_data[sla_col] > 12) & (display_data[sla_col] <= 24)]
-        bad_areas = display_data[(display_data[sla_col] > 24) & (display_data[sla_col] <= 48)]
-        worst_areas = display_data[display_data[sla_col] > 48]
-        
-        col1, col2, col3, col4 = st.columns(4)
-        
-        with col1:
-            st.metric("🟢 Excellent Areas", f"{len(excellent_areas)}", f"{(len(excellent_areas)/len(display_data)*100):.1f}%")
-        
-        with col2:
-            st.metric("🟡 Good Areas", f"{len(good_areas)}", f"{(len(good_areas)/len(display_data)*100):.1f}%")
-        
-        with col3:
-            st.metric("🟠 Bad Areas", f"{len(bad_areas)}", f"{(len(bad_areas)/len(display_data)*100):.1f}%")
-        
-        with col4:
-            st.metric("🔴 Critical Areas", f"{len(worst_areas)}", f"{(len(worst_areas)/len(display_data)*100):.1f}%")
-        
-        # Data table
-        st.markdown("### 📋 Detailed Data")
         
         # Sort by order count (highest volume first)
         display_data_sorted = display_data.sort_values('Order Count', ascending=False)
@@ -847,7 +886,7 @@ def main():
         # Data export option
         csv = display_data_sorted.to_csv(index=False)
         st.download_button(
-            label="📥 Download Data as CSV",
+            label="📥 Download Pincode Data as CSV",
             data=csv,
             file_name=f"sla_analysis_{period_context.replace(' ', '_').replace(',', '_')}.csv",
             mime="text/csv"
